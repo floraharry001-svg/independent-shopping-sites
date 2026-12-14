@@ -1,0 +1,60 @@
+name: Build independent sites
+on:
+  push:
+    branches: [main]
+    paths: ['build.py', 'guides.json', 'graphics.json', 'covers.json', '.github/workflows/standalone.yml']
+  workflow_dispatch:
+    inputs:
+      suffix:
+        description: "Base domain you control. Leave localhost for offline preview."
+        required: true
+        default: localhost
+        type: string
+      site:
+        description: "One site name, or leave empty to package every site"
+        type: string
+        required: false
+      custom_cname:
+        description: "Include custom CNAME files for GitHub Pages"
+        required: false
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  generate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Build and audit each standalone website
+        env:
+          BASE_DOMAIN: ${{ inputs.suffix || 'localhost' }}
+          ONE_SITE: ${{ inputs.site }}
+          WITH_CNAME: ${{ inputs.custom_cname }}
+        shell: bash
+        run: |
+          options=(--suffix "$BASE_DOMAIN")
+          if [[ -n "$ONE_SITE" ]]; then options+=(--only "$ONE_SITE"); fi
+          if [[ "$WITH_CNAME" == true ]]; then options+=(--github); fi
+          python3 build.py "${options[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Verify individual ZIP archives
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import zipfile
+          for path in Path('output/archives').glob('*.zip'):
+              with zipfile.ZipFile(path) as z:
+                  assert z.testzip() is None
+                  assert len([n for n in z.namelist() if n.endswith('index.html')])==4
+          PY
+      - name: Save independent packages and URL manifest
+        uses: actions/upload-artifact@v7
+        with:
+          name: standalone-websites
+          path: output
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 30
